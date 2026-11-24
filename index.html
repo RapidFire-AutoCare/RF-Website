@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="%BASE_URL%brand/logo-dark.png" sizes="32x32" />
+    <link rel="icon" type="image/png" href="%BASE_URL%brand/logo-dark.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="%BASE_URL%brand/logo-mark.png" />
+    <link rel="shortcut icon" type="image/png" href="%BASE_URL%brand/logo-dark.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="RapidFire AutoCare — OE-level glass, mechanical, collision, diagnostics, and programming for every year, make, and model."
+    />
+    <title>RapidFire AutoCare</title>
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search)
+        var redirect = params.get('p')
+        if (!redirect) return
+        var query = params.get('q')
+        var path = redirect.replace(/~and~/g, '&')
+        if (query) path += '?' + query.replace(/~and~/g, '&')
+        window.history.replaceState(null, '', path + window.location.hash)
+      })()
+    </script>
+    <style>
+      /* First paint: solid dark base */
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background-color: #050507;
+      }
+    </style>
+    <link rel="preload" href="%BASE_URL%brand/rf-logo.glb" as="fetch" crossorigin />
+    <link rel="preload" href="%BASE_URL%draco/draco_wasm_wrapper.js" as="script" />
+    <link rel="preload" href="%BASE_URL%draco/draco_decoder.wasm" as="fetch" crossorigin />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&family=Rajdhani:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
