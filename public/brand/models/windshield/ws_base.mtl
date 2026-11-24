@@ -1,0 +1,18 @@
+# 3ds Max Wavefront OBJ Exporter v0.97b - (c)2007 guruware
+# File Created: 21.03.2025 13:47:41
+
+newmtl Glass_Front_Mat
+	Ns 71.4286
+	Ni 1.6000
+	d 1.0000
+	Tr 0.0000
+	Tf 1.0000 1.0000 1.0000 
+	illum 2
+	Ka 0.5880 0.5880 0.5880
+	Kd 0.5000 0.5000 0.5000
+	Ks 1.0000 1.0000 1.0000
+	Ke 0.0000 0.0000 0.0000
+	map_Ka Glas_Front_BaseColor.png
+	map_Kd Glas_Front_BaseColor.png
+	map_d Glass_Front_Mat_refr_invert.png
+	map_bump Map__6_Normal_Bump.tga
