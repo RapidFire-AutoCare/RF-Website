@@ -1,15 +1,56 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Float } from '@react-three/drei'
-import { Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import * as THREE from 'three'
 import type { Group } from 'three'
+import { SERVICE_STAGE } from '../content/serviceStage'
 import { INTRO, easeCamera, isIntroClockRunning, pageElapsedSec, segmentProgress, smoothstep01 } from '../introTimeline'
-import { stageScroll } from '../lib/stageScroll'
+import { GLASS_TRAVEL, logoGlassShift, stageLines, stageScroll } from '../lib/stageScroll'
 import { isHandheld, isWebKit } from '../lib/browser'
 import { LevitationBeam } from './LevitationBeam'
 import { LOGO_FIT_DIAMETER, LOGO_HOVER_Y } from './platform'
 import { RFLogo } from './RFLogo'
 import { ServiceParts } from './ServiceParts'
+const SystemsHologram = lazy(() =>
+  import('./SystemsHologram').then((mod) => ({ default: mod.SystemsHologram })),
+)
+
+/**
+ * The Audi decode locks the main thread. Leave the settled hero alone and
+ * only start once Systems is the scene on screen.
+ */
+function DeferredSystems() {
+  const [show, setShow] = useState(false)
+
+  useEffect(() => {
+    if (show) return
+    let live = true
+    const systemsArriving = () => {
+      if (!stageLines.ready) return false
+      const index = SERVICE_STAGE.findIndex((line) => line.id === 'systems')
+      if (index < 0) return false
+      const span = Math.max(stageLines.span, 1)
+      const center = stageLines.centers[index] ?? 0
+      return stageLines.scrolled > center - span * 0.15
+    }
+    const consider = () => {
+      if (live && systemsArriving()) setShow(true)
+    }
+    window.addEventListener('scroll', consider, { passive: true })
+    consider()
+    return () => {
+      live = false
+      window.removeEventListener('scroll', consider)
+    }
+  }, [show])
+
+  if (!show) return null
+  return (
+    <Suspense fallback={null}>
+      <SystemsHologram />
+    </Suspense>
+  )
+}
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion'
 
 type Pointer = { x: number; y: number }
@@ -197,11 +238,17 @@ function IntroLights({ reducedMotion }: { reducedMotion: boolean }) {
  * - Click / tap → spin speed multiplier (caps, decays when idle)
  * - Press + drag → rotate on axis; release coasts then returns to follow
  */
-function LogoRig({ reducedMotion }: { reducedMotion: boolean }) {
+function LogoRig({
+  reducedMotion,
+  onReady,
+}: {
+  reducedMotion: boolean
+  onReady?: () => void
+}) {
   const followGroup = useRef<Group>(null)
   const spinGroup = useRef<Group>(null)
   const pointer = usePointer()
-  const { gl } = useThree()
+  const { gl, camera } = useThree()
 
   const interactive = useRef(reducedMotion)
   const [floatOn, setFloatOn] = useState(reducedMotion)
@@ -373,6 +420,13 @@ function LogoRig({ reducedMotion }: { reducedMotion: boolean }) {
     } else {
       followGroup.current.position.y = LOGO_HOVER_Y
     }
+    // The logo rides the scroll up under the glass, same track as the scenes
+    // that follow it. At the top of the page it stays on its intro height.
+    if (logoGlassShift() > 0.001) {
+      const persp = camera as THREE.PerspectiveCamera
+      const halfH = Math.tan(((persp.fov || 34) * Math.PI) / 360) * Math.max(0.5, persp.position.z)
+      followGroup.current.position.y = LOGO_HOVER_Y + logoGlassShift() * halfH * GLASS_TRAVEL
+    }
 
     const live = interactive.current && !reducedMotion
     const followX = live ? -pointer.current.y * FOLLOW_TILT_X : 0
@@ -454,7 +508,11 @@ function LogoRig({ reducedMotion }: { reducedMotion: boolean }) {
             }}
             onPointerOut={() => setHovered(false)}
           >
-            <RFLogo fitDiameter={LOGO_FIT_DIAMETER} reducedMotion={reducedMotion} />
+            <RFLogo
+              fitDiameter={LOGO_FIT_DIAMETER}
+              reducedMotion={reducedMotion}
+              onReady={onReady}
+            />
           </group>
         </Float>
       </group>
@@ -466,10 +524,12 @@ function SceneContents({
   reducedMotion,
   webkit,
   handheld,
+  onReady,
 }: {
   reducedMotion: boolean
   webkit: boolean
   handheld: boolean
+  onReady?: () => void
 }) {
   const lite = webkit || handheld
   return (
@@ -480,9 +540,10 @@ function SceneContents({
       <LevitationBeam reducedMotion={reducedMotion} webkit={lite} />
 
       <Suspense fallback={null}>
-        <LogoRig reducedMotion={reducedMotion} />
+        <LogoRig reducedMotion={reducedMotion} onReady={onReady} />
       </Suspense>
       <ServiceParts reducedMotion={reducedMotion} />
+      {reducedMotion ? null : <DeferredSystems />}
     </>
   )
 }
@@ -540,16 +601,19 @@ export function Scene({ onReady }: { onReady?: () => void }) {
           scene.background = new THREE.Color(0x050507)
           const canvas = gl.domElement
           canvas.addEventListener('webglcontextlost', (event) => event.preventDefault(), false)
-          requestAnimationFrame(() => {
-            if (!notified.current) {
-              notified.current = true
-              onReady?.()
-            }
-            setReady(true)
-          })
         }}
       >
-        <SceneContents reducedMotion={reducedMotion} webkit={webkit} handheld={handheld} />
+        <SceneContents
+          reducedMotion={reducedMotion}
+          webkit={webkit}
+          handheld={handheld}
+          onReady={() => {
+            if (notified.current) return
+            notified.current = true
+            setReady(true)
+            onReady?.()
+          }}
+        />
       </Canvas>
     </div>
   )

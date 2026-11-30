@@ -12,7 +12,6 @@ import { SERVICE_STAGE } from '../content/serviceStage'
 import { GLASS_GALLERY } from '../content/glassMedia'
 import { markPageStart, markSceneReady } from '../introTimeline'
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion'
-import { preloadLogoAssets } from '../lib/preloadLogoAssets'
 import { linePresence, smoothstep, stageLines, stageScroll } from '../lib/stageScroll'
 
 const Scene = lazy(() =>
@@ -41,15 +40,17 @@ function HeroScene() {
       return
     }
     let cancelled = false
-    ;(async () => {
-      try {
-        await Promise.all([preloadLogoAssets(), import('../components/Scene')])
-      } catch (err) {
-        console.warn('[boot] asset preload failed; mounting scene anyway', err)
-      } finally {
+    // Mount the canvas as soon as its module is parsed. The logo download
+    // already starts from index.html, and the intro waits until that model
+    // can draw. Nothing else (parts, the Audi) is on this path.
+    void import('../components/Scene')
+      .then(() => {
         if (!cancelled) setAssetsReady(true)
-      }
-    })()
+      })
+      .catch((err) => {
+        console.warn('[boot] scene chunk failed; mounting anyway', err)
+        if (!cancelled) setAssetsReady(true)
+      })
     return () => {
       cancelled = true
     }
@@ -95,7 +96,7 @@ export function HomePage() {
       const pinH = pin?.offsetHeight ?? window.innerHeight
       const scrolled = Math.max(0, -el.getBoundingClientRect().top)
       const heroSpan = hero?.offsetHeight ?? window.innerHeight
-      const exit = smoothstep(heroSpan * 0.28, heroSpan * 0.92, scrolled)
+      const exit = smoothstep(heroSpan * 0.06, heroSpan * 1.25, scrolled)
       stageScroll.value = exit
       stageLines.scrolled = scrolled
       stageLines.span = heroSpan
@@ -111,21 +112,40 @@ export function HomePage() {
       stageLines.centers = centers as typeof stageLines.centers
       stageLines.span = el.querySelector<HTMLElement>('[data-beat="mechanical"]')?.offsetHeight ?? heroSpan
       stageLines.ready = true
+      const systemsOffset =
+        stageLines.span > 1 ? (scrolled - (centers[centers.length - 1] ?? 0)) / stageLines.span : 0
+      const handoff = smoothstep(0.24, 0.52, systemsOffset)
+      const copyFade = smoothstep(0.16, 0.32, systemsOffset)
+      const scene = el.querySelector<HTMLElement>('.scene-root')
+      if (scene) {
+        if (handoff > 0.001) {
+          scene.style.transition = 'none'
+          scene.style.opacity = String(1 - handoff)
+        } else {
+          scene.style.transition = ''
+          scene.style.opacity = ''
+        }
+      }
+      if (copy) copy.style.setProperty('--handoff', String(copyFade))
 
       let best = -1
       let bestFade = 0.12
-      const fades = centers.map((center) => linePresence(scrolled, center, stageLines.span).fade)
-      fades.forEach((fade, index) => {
-        if (fade > bestFade) {
+      const presences = centers.map((center) => linePresence(scrolled, center, stageLines.span))
+      presences.forEach((presence, index) => {
+        if (presence.fade > bestFade) {
           best = index
-          bestFade = fade
+          bestFade = presence.fade
         }
       })
       el.querySelectorAll<HTMLElement>('.service-stage-copy').forEach((node) => {
         const index = SERVICE_STAGE.findIndex((line) => line.id === node.dataset.line)
         const on = index === best
-        node.style.opacity = on ? String(bestFade) : '0'
+        const presence = presences[index]
+        const shift = presence ? -presence.offset * 72 : 0
+        const scale = presence ? 0.86 + presence.fade * 0.14 : 0.86
+        node.style.opacity = on ? String(bestFade * (1 - copyFade)) : '0'
         node.style.visibility = on ? 'visible' : 'hidden'
+        node.style.transform = `translateY(${shift}px) scale(${scale})`
         node.setAttribute('aria-hidden', on ? 'false' : 'true')
       })
     }
@@ -133,98 +153,47 @@ export function HomePage() {
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', onScroll)
 
-    // One wheel tick or swipe plays the whole beat. Scrubbing held the logo
-    // face-on while the solid and the cage overlapped.
-    let snapping = false
-    let lockUntil = 0
-    let touchY = 0
-
-    const stops = () => {
-      const stageTop = window.scrollY + el.getBoundingClientRect().top
-      const pin = el.querySelector<HTMLElement>('.home-stage__pin')
-      const pinH = pin?.offsetHeight ?? window.innerHeight
-      const points = [stageTop]
-      for (const line of SERVICE_STAGE) {
-        const beat = el.querySelector<HTMLElement>(`[data-beat="${line.id}"]`)
-        if (!beat) continue
-        const center = beat.offsetTop - pinH + beat.offsetHeight / 2
-        points.push(stageTop + center)
-      }
-      points.push(stageTop + el.offsetHeight - pinH)
-      return points
-    }
-
-    const pinStuck = () => {
+    // Native trackpad and touch momentum was coasting through every scene.
+    // While the gesture is on the stage, move exactly with the input and stop
+    // when the input stops. No snap and no leftover animation.
+    const coversStage = () => {
       const rect = el.getBoundingClientRect()
-      return rect.top <= 8 && rect.bottom >= window.innerHeight - 8
+      return rect.top <= 1 && rect.bottom >= window.innerHeight - 1
     }
-
-    const snapTo = (target: number) => {
-      snapping = true
-      const start = window.scrollY
-      const dist = target - start
-      const duration = Math.min(720, Math.max(460, Math.abs(dist) * 0.35))
-      const t0 = performance.now()
-      const tick = (now: number) => {
-        const t = Math.min(1, (now - t0) / duration)
-        const eased = t * t * (3 - 2 * t)
-        window.scrollTo(0, start + dist * eased)
-        if (t < 1) requestAnimationFrame(tick)
-        else {
-          snapping = false
-          lockUntil = performance.now() + 380
-        }
-      }
-      requestAnimationFrame(tick)
+    const pixelDelta = (event: WheelEvent) => {
+      if (event.deltaMode === 1) return event.deltaY * 16
+      if (event.deltaMode === 2) return event.deltaY * window.innerHeight
+      return event.deltaY
     }
-
-    const go = (dir: number) => {
-      const y = window.scrollY
-      const points = stops()
-      const next =
-        dir > 0
-          ? points.find((point) => point > y + 28)
-          : [...points].reverse().find((point) => point < y - 28)
-      if (next == null) return false
-      snapTo(next)
-      return true
-    }
-
     const onWheel = (event: WheelEvent) => {
-      if (!pinStuck()) return
-      if (snapping || performance.now() < lockUntil) {
-        event.preventDefault()
-        return
-      }
-      if (Math.abs(event.deltaY) < 6) return
-      if (go(event.deltaY > 0 ? 1 : -1)) event.preventDefault()
+      const onStage = event.target instanceof Node && el.contains(event.target)
+      if (!onStage && !coversStage()) return
+      event.preventDefault()
+      window.scrollBy(0, pixelDelta(event))
     }
-
+    let touchY = 0
     const onTouchStart = (event: TouchEvent) => {
       touchY = event.touches[0]?.clientY ?? 0
     }
     const onTouchMove = (event: TouchEvent) => {
-      if (pinStuck()) event.preventDefault()
-    }
-    const onTouchEnd = (event: TouchEvent) => {
-      if (!pinStuck() || snapping) return
-      const dy = touchY - (event.changedTouches[0]?.clientY ?? touchY)
-      if (Math.abs(dy) < 28) return
-      go(dy > 0 ? 1 : -1)
+      const onStage = event.target instanceof Node && el.contains(event.target)
+      if (!onStage && !coversStage()) return
+      const y = event.touches[0]?.clientY ?? touchY
+      const dy = touchY - y
+      touchY = y
+      event.preventDefault()
+      window.scrollBy(0, dy)
     }
 
     window.addEventListener('wheel', onWheel, { passive: false })
     window.addEventListener('touchstart', onTouchStart, { passive: true })
     window.addEventListener('touchmove', onTouchMove, { passive: false })
-    window.addEventListener('touchend', onTouchEnd, { passive: true })
-
     return () => {
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onScroll)
       window.removeEventListener('wheel', onWheel)
       window.removeEventListener('touchstart', onTouchStart)
       window.removeEventListener('touchmove', onTouchMove)
-      window.removeEventListener('touchend', onTouchEnd)
       stageScroll.value = 0
       stageLines.ready = false
     }
@@ -283,25 +252,39 @@ export function HomePage() {
         <div className="home-stage__tail" aria-hidden />
       </section>
 
-      <section className="section">
+      <section className="section section--tight section--after-stage">
         <div className="section__inner">
-          <p className="eyebrow">Service lines</p>
-          <h2>Mechanical, glass, collision, and systems.</h2>
-          <p className="section__lead">
-            Programming, diagnostics, and repairs — one platform instead of a glass company
-            and a separate shop.
-          </p>
-          <div className="grid-4">
-            {PILLARS.map((pillar) => (
-              <PillarCard key={pillar.id} pillar={pillar} />
-            ))}
-          </div>
+          <p className="eyebrow">How it works</p>
+          <h2>From intake to OE-level QA.</h2>
+          <ol className="steps">
+            <li>
+              <strong>Intake</strong>
+              <span>Year, make, model, and the complaint — photos or a scan.</span>
+            </li>
+            <li>
+              <strong>Identify &amp; source</strong>
+              <span>AI matches the subsystem, the part, and the procedure.</span>
+            </li>
+            <li>
+              <strong>Mobile or hub</strong>
+              <span>Simple work comes to you. Major jobs go to a equipped bay.</span>
+            </li>
+            <li>
+              <strong>Verify</strong>
+              <span>Program, calibrate, and document before the vehicle leaves.</span>
+            </li>
+          </ol>
         </div>
       </section>
 
       <section className="section section--tight">
         <div className="section__inner media-split">
-          <img src="/media/glass/wshero.png" alt="AI glass identification carried into RapidFire" />
+          <img
+            src="/media/glass/wshero.png"
+            alt="AI glass identification carried into RapidFire"
+            loading="lazy"
+            decoding="async"
+          />
           <div>
             <p className="eyebrow">From the glass platform</p>
             <h2>Iris still reads the glass. The rest of the car came with it.</h2>
@@ -329,33 +312,8 @@ export function HomePage() {
         </div>
         <div className="section__inner gallery">
           {GLASS_GALLERY.map((shot) => (
-            <img key={shot.src} src={shot.src} alt={shot.alt} />
+            <img key={shot.src} src={shot.src} alt={shot.alt} loading="lazy" decoding="async" />
           ))}
-        </div>
-      </section>
-
-      <section className="section section--tight">
-        <div className="section__inner">
-          <p className="eyebrow">How it works</p>
-          <h2>From intake to OE-level QA.</h2>
-          <ol className="steps">
-            <li>
-              <strong>Intake</strong>
-              <span>Year, make, model, and the complaint — photos or a scan.</span>
-            </li>
-            <li>
-              <strong>Identify &amp; source</strong>
-              <span>AI matches the subsystem, the part, and the procedure.</span>
-            </li>
-            <li>
-              <strong>Mobile or hub</strong>
-              <span>Simple work comes to you. Major jobs go to a equipped bay.</span>
-            </li>
-            <li>
-              <strong>Verify</strong>
-              <span>Program, calibrate, and document before the vehicle leaves.</span>
-            </li>
-          </ol>
         </div>
       </section>
 
@@ -366,6 +324,22 @@ export function HomePage() {
           <div className="grid-4">
             {featured.map((service) => (
               <ServiceCard key={service.slug} service={service} />
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="section section--tight">
+        <div className="section__inner">
+          <p className="eyebrow">Service lines</p>
+          <h2>Mechanical, glass, collision, and systems.</h2>
+          <p className="section__lead">
+            Programming, diagnostics, and repairs — one platform instead of a glass company
+            and a separate shop.
+          </p>
+          <div className="grid-4">
+            {PILLARS.map((pillar) => (
+              <PillarCard key={pillar.id} pillar={pillar} />
             ))}
           </div>
         </div>

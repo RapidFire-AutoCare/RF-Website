@@ -2,6 +2,8 @@ import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { INTRO, segmentProgress, smoothstep01 } from '../introTimeline'
+import { SERVICE_STAGE } from '../content/serviceStage'
+import { linePresence, stageLines } from '../lib/stageScroll'
 import { LOGO_HOVER_Y, PLATFORM_RADIUS } from './platform'
 
 const FIRE = new THREE.Color('#ff6a1a')
@@ -10,8 +12,8 @@ const CYAN = new THREE.Color('#c47cff')
 const EMBER_COUNT = 48
 const R = PLATFORM_RADIUS
 
-/** Beam root Y — keep in sync with group position below */
-const BEAM_Y = -0.84
+/** Beam root Y — the pad sits just above the hero copy, not in the gap under the logo. */
+const BEAM_Y = -1.48
 
 /** Thin perimeter wall only — interior stays dark */
 const SHELL_RADII = [R * 0.97, R]
@@ -185,6 +187,19 @@ export function LevitationBeam({
     const intro = reducedMotion
       ? 1
       : smoothstep01(segmentProgress(INTRO.beamAt, INTRO.beamDur))
+    const systemsIndex = SERVICE_STAGE.findIndex((line) => line.id === 'systems')
+    let systems = 0
+    if (stageLines.ready && systemsIndex >= 0) {
+      const { offset } = linePresence(stageLines.scrolled, stageLines.centers[systemsIndex], stageLines.span)
+      // Stay hidden once systems is seated and all the way out into the page below.
+      if (offset >= -0.06) {
+        systems = 1
+      } else {
+        const dist = -offset
+        systems = dist >= 0.85 ? 0 : dist <= 0.35 ? 1 : 1 - (dist - 0.35) / 0.5
+      }
+    }
+    const beam = intro * (1 - systems)
     const t = state.clock.elapsedTime
     const breathe = reducedMotion ? 1 : 0.94 + Math.sin(t * 1.2) * 0.06
 
@@ -193,23 +208,23 @@ export function LevitationBeam({
       const edge = i / (shellMats.length - 1)
       mat.uniforms.uTime.value = t * (1 + i * 0.03)
       mat.uniforms.uOpacity.value =
-        (0.14 + edge * 0.18) * intro * breathe * shellGain
+        (0.14 + edge * 0.18) * beam * breathe * shellGain
     }
 
     emberMat.uniforms.uTime.value = reducedMotion ? 0 : t
     emberMat.uniforms.uOpacity.value =
-      (reducedMotion ? 0.06 : 0.14) * intro * emberGain
+      (reducedMotion ? 0.06 : 0.14) * beam * emberGain
 
     // The dark tube sits inside the beam and, because the glass does not
     // write depth, its facets paint vertical black lines across the pane.
     if (coreMat.current) coreMat.current.opacity = 0
     if (apertureMat.current) {
-      apertureMat.current.opacity = (webkit ? 0.035 : 0.06) * intro * breathe
+      apertureMat.current.opacity = (webkit ? 0.035 : 0.06) * beam * breathe
     }
     if (rimMat.current) {
       rimMat.current.opacity =
         (webkit ? 0.28 : 0.4) *
-        intro *
+        beam *
         (reducedMotion ? 1 : 0.9 + Math.sin(t * 1.6) * 0.1)
     }
     if (group.current && !reducedMotion) group.current.rotation.y = t * 0.025
@@ -224,7 +239,7 @@ export function LevitationBeam({
         if (y > pocketMin && y < pocketMax) y += pocketMax - pocketMin + 0.2
         mesh.position.y = y
         const mat = mesh.material as THREE.MeshBasicMaterial
-        mat.opacity = Math.sin(phase * Math.PI) * 0.18 * intro
+        mat.opacity = Math.sin(phase * Math.PI) * 0.18 * beam
         mesh.scale.setScalar(0.97 + phase * 0.04)
       })
     }

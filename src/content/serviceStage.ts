@@ -64,8 +64,8 @@ const model = (
 })
 
 /**
- * Homepage order. Mechanical leads; systems has no parts — the platform
- * stays and the copy changes.
+ * Homepage order. Mechanical leads. Systems is the hologram in
+ * SystemsHologram, not a parts cluster.
  */
 export const SERVICE_STAGE: ServiceStageLine[] = [
   {
@@ -132,7 +132,7 @@ export const SERVICE_STAGE: ServiceStageLine[] = [
     models: [
       model('collision', 'mirror.stl', 0.22, {
         pose: [-Math.PI / 2, 0.35, 0],
-        place: [-0.68, 0.16, -0.04],
+        place: [-0.52, 0.16, -0.04],
         color: '#f6f3ee',
         finish: 'pearl',
       }),

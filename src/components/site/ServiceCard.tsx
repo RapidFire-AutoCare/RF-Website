@@ -5,7 +5,13 @@ export function ServiceCard({ service }: { service: Service }) {
   return (
     <Link className="card" to={servicePath(service)}>
       {service.image ? (
-        <img className="card__media" src={service.image} alt={service.imageAlt ?? service.title} />
+        <img
+          className="card__media"
+          src={service.image}
+          alt={service.imageAlt ?? service.title}
+          loading="lazy"
+          decoding="async"
+        />
       ) : null}
       <span className="card__kicker">{service.pillar}</span>
       <h3>{service.title}</h3>

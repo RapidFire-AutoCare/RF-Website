@@ -389,6 +389,8 @@
 .home-stage {
   position: relative;
   height: auto;
+  scroll-snap-type: none;
+  overscroll-behavior: none;
 }
 
 .home-stage--still {
@@ -401,20 +403,7 @@
   z-index: 1;
   height: 100dvh;
   min-height: 640px;
-  background: transparent;
-}
-
-.home-stage--still {
-  height: 100dvh;
-}
-
-.home-stage__pin {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  height: 100dvh;
-  min-height: 640px;
-  background: transparent;
+  background: #07080e;
 }
 
 .home-stage--still .home-stage__pin {
@@ -424,8 +413,10 @@
 
 .home-stage__runway,
 .home-stage__beat {
-  height: 100vh;
+  /* Taller than the screen so a flick cannot skip a whole scene. */
+  height: 220vh;
   pointer-events: none;
+  scroll-snap-align: none;
 }
 
 .home-stage__tail {
@@ -453,7 +444,8 @@
 
 .home-hero__copy {
   --stage: 0;
-  opacity: calc(1 - min(1, var(--stage) * 2.6));
+  --handoff: 0;
+  opacity: calc((1 - min(1, var(--stage) * 2.6)) * (1 - var(--handoff)));
   transform: translateY(calc(var(--stage) * -48px));
 }
 
@@ -528,6 +520,18 @@
 
 .section--tight {
   padding-top: 2.5rem;
+}
+
+.section.section--after-stage {
+  margin-top: -86vh;
+  padding-top: 22vh;
+  background: linear-gradient(180deg, rgba(7, 8, 14, 0) 0, #07080e 26vh);
+}
+
+.home-stage--still + .section.section--after-stage {
+  margin-top: 0;
+  padding-top: 4.5rem;
+  background: #07080e;
 }
 
 .section__inner {

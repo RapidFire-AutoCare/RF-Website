@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import type { Group, LineSegments, Mesh } from 'three'
 import { DRACO_PATH, MODEL_PATH } from '../brand'
 import { INTRO, pageElapsedSec } from '../introTimeline'
-import { stageScroll } from '../lib/stageScroll'
+import { glassPass, logoGlassShift } from '../lib/stageScroll'
 
 useGLTF.setDecoderPath(DRACO_PATH)
 
@@ -395,14 +395,21 @@ type RFLogoProps = {
   /** Fit the logo's bounding diameter to this world size (overrides scale) */
   fitDiameter?: number
   reducedMotion?: boolean
+  /** Fires once the logo mesh is decoded, so the intro does not start early. */
+  onReady?: () => void
 }
 
 export function RFLogo({
   scale = 1,
   fitDiameter,
   reducedMotion = false,
+  onReady,
 }: RFLogoProps) {
   const { scene } = useGLTF(MODEL_PATH, true)
+
+  useEffect(() => {
+    onReady?.()
+  }, [onReady])
   const root = useRef<Group>(null)
   const layersRef = useRef<Layer[]>([])
   const meshesRef = useRef<Mesh[]>([])
@@ -577,37 +584,53 @@ export function RFLogo({
 
     if (!armed.current) return
 
-    const exit = stageScroll.value
+    const exit = logoGlassShift()
     // Once the cage has undrawn, leave the 250k solid out of the frame entirely.
     if (exit > 0.93) {
       root.current.visible = false
       return
     }
-      root.current.visible = true
-      if (exit > 0.001) {
-        // The solid hands off quickly. Blending it for the whole exit kept
-        // the full mesh and the cage on screen together.
-        const unskin = THREE.MathUtils.smoothstep(exit, 0.04, 0.18)
-        const undraw = THREE.MathUtils.smoothstep(exit, 0.22, 0.72)
-        const wireOut = 1 - THREE.MathUtils.smoothstep(exit, 0.62, 0.92)
-        const solid = 1 - unskin
-        const wireOpacity = THREE.MathUtils.smoothstep(exit, 0.08, 0.2) * wireOut
+    root.current.visible = true
+    // Back at the hero. The exit used to leave the surface hidden, so only the
+    // cage was left when the page returned to the top.
+    if (exit <= 0.02 && done.current) {
+      root.current.scale.setScalar(1)
+      for (const mesh of meshes) {
+        mesh.visible = true
+        setMeshOpacity(mesh, 1)
+      }
+      for (const layer of layers) {
+        layer.wire.visible = false
+        layer.wireMat.uniforms.uOpacity.value = 0
+        layer.wireMat.uniforms.uProgress.value = 0
+        layer.trace.visible = true
+        layer.traceMat.uniforms.uProgress.value = 1
+        layer.traceMat.uniforms.uPulse.value = 1
+        layer.traceMat.uniforms.uTime.value = clock
+        layer.traceMat.uniforms.uOpacity.value = 0.8
+      }
+      return
+    }
+    if (exit > 0.02) {
+        // Surface fades and scales while the logo slides up, then the
+        // wireframe draws off. Scrolling back plays it in reverse.
+        const pass = glassPass(exit)
 
         for (const mesh of meshes) {
-          mesh.visible = solid > 0.04
-          setMeshOpacity(mesh, solid)
+          mesh.visible = pass.solid > 0.04
+          setMeshOpacity(mesh, pass.solid)
         }
         for (const layer of layers) {
           layer.trace.visible = false
           layer.traceMat.uniforms.uOpacity.value = 0
 
-          layer.wire.visible = wireOpacity > 0.02 && undraw < 0.995
-          layer.wireMat.uniforms.uProgress.value = 1 - undraw
+          layer.wire.visible = pass.wireOpacity > 0.02 && pass.wireProgress > 0.004
+          layer.wireMat.uniforms.uProgress.value = pass.wireProgress
           layer.wireMat.uniforms.uPulse.value = 0
           layer.wireMat.uniforms.uTime.value = clock
-          layer.wireMat.uniforms.uOpacity.value = wireOpacity
+          layer.wireMat.uniforms.uOpacity.value = pass.wireOpacity
         }
-        root.current.scale.setScalar(THREE.MathUtils.lerp(1, 0.82, undraw))
+        root.current.scale.setScalar(pass.scale)
         return
       }
 
