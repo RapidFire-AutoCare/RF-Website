@@ -1,57 +1,20 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Float } from '@react-three/drei'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import * as THREE from 'three'
 import type { Group } from 'three'
-import { SERVICE_STAGE } from '../content/serviceStage'
 import { INTRO, easeCamera, isIntroClockRunning, pageElapsedSec, segmentProgress, smoothstep01 } from '../introTimeline'
-import { GLASS_TRAVEL, logoGlassShift, stageLines, stageScroll } from '../lib/stageScroll'
+import { boot } from '../lib/bootProgress'
+import { GLASS_TRAVEL, logoGlassShift, stageScroll } from '../lib/stageScroll'
 import { isHandheld, isWebKit } from '../lib/browser'
 import { LevitationBeam } from './LevitationBeam'
 import { LOGO_FIT_DIAMETER, LOGO_HOVER_Y } from './platform'
 import { RFLogo } from './RFLogo'
 import { ServiceParts } from './ServiceParts'
-const SystemsHologram = lazy(() =>
-  import('./SystemsHologram').then((mod) => ({ default: mod.SystemsHologram })),
-)
-
-/**
- * The Audi decode locks the main thread. Leave the settled hero alone and
- * only start once Systems is the scene on screen.
- */
-function DeferredSystems() {
-  const [show, setShow] = useState(false)
-
-  useEffect(() => {
-    if (show) return
-    let live = true
-    const systemsArriving = () => {
-      if (!stageLines.ready) return false
-      const index = SERVICE_STAGE.findIndex((line) => line.id === 'systems')
-      if (index < 0) return false
-      const span = Math.max(stageLines.span, 1)
-      const center = stageLines.centers[index] ?? 0
-      return stageLines.scrolled > center - span * 0.15
-    }
-    const consider = () => {
-      if (live && systemsArriving()) setShow(true)
-    }
-    window.addEventListener('scroll', consider, { passive: true })
-    consider()
-    return () => {
-      live = false
-      window.removeEventListener('scroll', consider)
-    }
-  }, [show])
-
-  if (!show) return null
-  return (
-    <Suspense fallback={null}>
-      <SystemsHologram />
-    </Suspense>
-  )
-}
+import { SystemsHologram } from './SystemsHologram'
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion'
+
+THREE.Cache.enabled = true
 
 type Pointer = { x: number; y: number }
 
@@ -238,13 +201,7 @@ function IntroLights({ reducedMotion }: { reducedMotion: boolean }) {
  * - Click / tap → spin speed multiplier (caps, decays when idle)
  * - Press + drag → rotate on axis; release coasts then returns to follow
  */
-function LogoRig({
-  reducedMotion,
-  onReady,
-}: {
-  reducedMotion: boolean
-  onReady?: () => void
-}) {
+function LogoRig({ reducedMotion }: { reducedMotion: boolean }) {
   const followGroup = useRef<Group>(null)
   const spinGroup = useRef<Group>(null)
   const pointer = usePointer()
@@ -508,11 +465,7 @@ function LogoRig({
             }}
             onPointerOut={() => setHovered(false)}
           >
-            <RFLogo
-              fitDiameter={LOGO_FIT_DIAMETER}
-              reducedMotion={reducedMotion}
-              onReady={onReady}
-            />
+            <RFLogo fitDiameter={LOGO_FIT_DIAMETER} reducedMotion={reducedMotion} />
           </group>
         </Float>
       </group>
@@ -524,12 +477,10 @@ function SceneContents({
   reducedMotion,
   webkit,
   handheld,
-  onReady,
 }: {
   reducedMotion: boolean
   webkit: boolean
   handheld: boolean
-  onReady?: () => void
 }) {
   const lite = webkit || handheld
   return (
@@ -540,19 +491,73 @@ function SceneContents({
       <LevitationBeam reducedMotion={reducedMotion} webkit={lite} />
 
       <Suspense fallback={null}>
-        <LogoRig reducedMotion={reducedMotion} onReady={onReady} />
+        <LogoRig reducedMotion={reducedMotion} />
       </Suspense>
       <ServiceParts reducedMotion={reducedMotion} />
-      {reducedMotion ? null : <DeferredSystems />}
+      {reducedMotion ? null : (
+        <Suspense fallback={null}>
+          <SystemsHologram />
+        </Suspense>
+      )}
+      {reducedMotion ? null : <BootSettle />}
     </>
   )
 }
 
-export function Scene({ onReady }: { onReady?: () => void }) {
+function nextFrame() {
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve())
+  })
+}
+
+let shadersReady = false
+
+/** Compile shaders and present a frame before the loader lifts. */
+function BootSettle() {
+  const { gl, scene, camera } = useThree()
+  const started = useRef(false)
+  const alive = useRef(true)
+
+  useEffect(() => {
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  useFrame(() => {
+    if (started.current || !boot.heavyReady()) return
+    started.current = true
+    boot.setLabel('Opening the bay')
+    if (shadersReady) {
+      boot.setRender(1)
+      boot.finish()
+      return
+    }
+    boot.setRender(0.2)
+    void (async () => {
+      try {
+        await gl.compileAsync(scene, camera)
+        if (!alive.current) return
+        boot.setRender(0.7)
+        await nextFrame()
+        await nextFrame()
+        if (!alive.current) return
+        boot.setRender(1)
+        shadersReady = true
+      } catch (err) {
+        console.warn('[boot] render settle failed', err)
+      }
+      if (alive.current) boot.finish()
+    })()
+  })
+
+  return null
+}
+
+export function Scene() {
   const reducedMotion = usePrefersReducedMotion()
   const [ready, setReady] = useState(false)
   const [visible, setVisible] = useState(true)
-  const notified = useRef(false)
   const webkit = useMemo(() => isWebKit(), [])
   const handheld = useMemo(() => isHandheld(), [])
   const lite = webkit || handheld
@@ -601,19 +606,10 @@ export function Scene({ onReady }: { onReady?: () => void }) {
           scene.background = new THREE.Color(0x050507)
           const canvas = gl.domElement
           canvas.addEventListener('webglcontextlost', (event) => event.preventDefault(), false)
+          requestAnimationFrame(() => setReady(true))
         }}
       >
-        <SceneContents
-          reducedMotion={reducedMotion}
-          webkit={webkit}
-          handheld={handheld}
-          onReady={() => {
-            if (notified.current) return
-            notified.current = true
-            setReady(true)
-            onReady?.()
-          }}
-        />
+        <SceneContents reducedMotion={reducedMotion} webkit={webkit} handheld={handheld} />
       </Canvas>
     </div>
   )

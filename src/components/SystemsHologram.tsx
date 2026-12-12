@@ -1,12 +1,15 @@
 import { useGLTF } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { SERVICE_STAGE } from '../content/serviceStage'
+import { SYSTEMS_MODEL_PATH } from '../brand'
+import { boot } from '../lib/bootProgress'
+import { withAsyncMeshopt } from '../lib/meshoptAsync'
 import { GLASS_TRAVEL, glassPass, linePresence, stageLines } from '../lib/stageScroll'
 import { LOGO_HOVER_Y } from './platform'
 
-const AUDI_URL = `${import.meta.env.BASE_URL}brand/models/systems/AudiStaticMesh-compressed.glb`
+const AUDI_URL = SYSTEMS_MODEL_PATH
 
 const BODY = new THREE.Color('#ff6a1a')
 const LIDAR_A = new THREE.Color('#ff6a1a')
@@ -856,13 +859,30 @@ function buildDiorama(source: THREE.Object3D): HoloHandles {
 }
 
 export function SystemsHologram() {
-  const gltf = useGLTF(AUDI_URL, false, true)
+  const gltf = useGLTF(AUDI_URL, false, false, withAsyncMeshopt)
   const { camera } = useThree()
   const holo = useMemo(() => buildDiorama(gltf.scene), [gltf.scene])
   const index = SERVICE_STAGE.findIndex((line) => line.id === 'systems')
+  const warmup = useRef(0)
+
+  useEffect(() => {
+    boot.mark('systems')
+  }, [])
 
   useFrame(() => {
     const group = holo.root
+    // Upload the car to the GPU while the loader is still up, so the first
+    // scroll into this scene does not stall.
+    if (warmup.current < 2) {
+      warmup.current += 1
+      group.visible = true
+      group.position.set(0, 0, 0)
+      group.scale.setScalar(0.02)
+      group.traverse((obj) => {
+        obj.frustumCulled = false
+      })
+      return
+    }
     if (!stageLines.ready || index < 0) {
       group.visible = false
       return

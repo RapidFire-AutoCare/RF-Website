@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import type { Group, LineSegments, Mesh } from 'three'
 import { DRACO_PATH, MODEL_PATH } from '../brand'
+import { boot } from '../lib/bootProgress'
 import { INTRO, pageElapsedSec } from '../introTimeline'
 import { glassPass, logoGlassShift } from '../lib/stageScroll'
 
@@ -59,10 +60,15 @@ function setMeshOpacity(mesh: Mesh, opacity: number) {
   const o = THREE.MathUtils.clamp(opacity, 0, 1)
   for (const mat of materialsOf(mesh)) {
     const m = mat as THREE.MeshStandardMaterial
-    m.transparent = true
+    const prev = m.userData.lastOpacity as number | undefined
+    if (prev !== undefined && Math.abs(prev - o) < 0.004) continue
+    m.userData.lastOpacity = o
+    if (!m.transparent) m.transparent = true
     m.opacity = o
-    m.depthWrite = o > 0.9
-    m.emissiveIntensity = ((m.userData.baseEmissive as number) ?? 0) * o
+    const depthWrite = o > 0.92
+    if (m.depthWrite !== depthWrite) m.depthWrite = depthWrite
+    const emissive = ((m.userData.baseEmissive as number) ?? 0) * o
+    if (m.emissiveIntensity !== emissive) m.emissiveIntensity = emissive
   }
 }
 
@@ -395,21 +401,17 @@ type RFLogoProps = {
   /** Fit the logo's bounding diameter to this world size (overrides scale) */
   fitDiameter?: number
   reducedMotion?: boolean
-  /** Fires once the logo mesh is decoded, so the intro does not start early. */
-  onReady?: () => void
 }
 
 export function RFLogo({
   scale = 1,
   fitDiameter,
   reducedMotion = false,
-  onReady,
 }: RFLogoProps) {
   const { scene } = useGLTF(MODEL_PATH, true)
-
   useEffect(() => {
-    onReady?.()
-  }, [onReady])
+    boot.mark('logo')
+  }, [])
   const root = useRef<Group>(null)
   const layersRef = useRef<Layer[]>([])
   const meshesRef = useRef<Mesh[]>([])

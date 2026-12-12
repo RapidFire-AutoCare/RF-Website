@@ -3,6 +3,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from 'react'
+import { boot } from '../lib/bootProgress'
 
 type Props = {
   children: ReactNode
@@ -36,6 +37,7 @@ export class SceneErrorBoundary extends Component<Props, State> {
         this.setState((s) => ({ error: null, resets: s.resets + 1 }))
       }, 160)
     }
+    if (this.state.error && this.state.resets >= 2) boot.finish()
   }
 
   componentWillUnmount() {

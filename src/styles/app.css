@@ -11,6 +11,7 @@ body,
   min-height: 100%;
   scroll-snap-type: none;
   scroll-behavior: auto;
+  touch-action: pan-y;
 }
 
 body {

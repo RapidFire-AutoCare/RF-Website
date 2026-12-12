@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { SceneErrorBoundary } from '../components/SceneErrorBoundary'
 import { SceneFallback } from '../components/SceneFallback'
@@ -10,8 +10,11 @@ import { ServiceCard } from '../components/site/ServiceCard'
 import { PILLARS, SERVICES, withDepth } from '../content/services'
 import { SERVICE_STAGE } from '../content/serviceStage'
 import { GLASS_GALLERY } from '../content/glassMedia'
+import { boot } from '../lib/bootProgress'
 import { markPageStart, markSceneReady } from '../introTimeline'
+import { isHandheld } from '../lib/browser'
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion'
+import { preloadLogoAssets } from '../lib/preloadLogoAssets'
 import { linePresence, smoothstep, stageLines, stageScroll } from '../lib/stageScroll'
 
 const Scene = lazy(() =>
@@ -40,26 +43,27 @@ function HeroScene() {
       return
     }
     let cancelled = false
-    // Mount the canvas as soon as its module is parsed. The logo download
-    // already starts from index.html, and the intro waits until that model
-    // can draw. Nothing else (parts, the Audi) is on this path.
-    void import('../components/Scene')
-      .then(() => {
+    ;(async () => {
+      try {
+        await Promise.all([preloadLogoAssets(), import('../components/Scene')])
+      } catch (err) {
+        console.warn('[boot] asset preload failed; mounting scene anyway', err)
+      } finally {
         if (!cancelled) setAssetsReady(true)
-      })
-      .catch((err) => {
-        console.warn('[boot] scene chunk failed; mounting anyway', err)
-        if (!cancelled) setAssetsReady(true)
-      })
+      }
+    })()
     return () => {
       cancelled = true
     }
   }, [reducedMotion])
 
-  const onSceneReady = useCallback(() => {
-    markSceneReady()
-    setIntroLive(true)
-  }, [])
+  useEffect(() => {
+    return boot.onReveal(() => {
+      if (reducedMotion) return
+      markSceneReady()
+      setIntroLive(true)
+    })
+  }, [reducedMotion])
 
   return (
     <div className={introLive ? 'app--intro' : undefined}>
@@ -68,7 +72,7 @@ function HeroScene() {
       ) : assetsReady ? (
         <SceneErrorBoundary>
           <Suspense fallback={null}>
-            <Scene onReady={onSceneReady} />
+            <Scene />
           </Suspense>
         </SceneErrorBoundary>
       ) : null}
@@ -90,39 +94,47 @@ export function HomePage() {
       stageScroll.value = 0
       return
     }
-    const onScroll = () => {
-      const pin = el.querySelector<HTMLElement>('.home-stage__pin')
-      const hero = el.querySelector<HTMLElement>('[data-beat="hero"]')
-      const pinH = pin?.offsetHeight ?? window.innerHeight
+    const pin = el.querySelector<HTMLElement>('.home-stage__pin')
+    const hero = el.querySelector<HTMLElement>('[data-beat="hero"]')
+    const scene = el.querySelector<HTMLElement>('.scene-root')
+    const beats = SERVICE_STAGE.map((line) =>
+      el.querySelector<HTMLElement>(`[data-beat="${line.id}"]`),
+    )
+    const copies = [...el.querySelectorAll<HTMLElement>('.service-stage-copy')]
+    let pinH = 0
+    let heroSpan = 1
+    let beatSpan = 1
+    const centers = [0, 0, 0, 0] as [number, number, number, number]
+    const measure = () => {
+      pinH = pin?.offsetHeight ?? window.innerHeight
+      heroSpan = hero?.offsetHeight ?? window.innerHeight
+      beatSpan = beats[0]?.offsetHeight ?? heroSpan
+      for (let i = 0; i < beats.length; i++) {
+        const beat = beats[i]
+        centers[i] = beat ? beat.offsetTop - pinH + beat.offsetHeight / 2 : 0
+      }
+    }
+    measure()
+
+    const apply = () => {
       const scrolled = Math.max(0, -el.getBoundingClientRect().top)
-      const heroSpan = hero?.offsetHeight ?? window.innerHeight
       const exit = smoothstep(heroSpan * 0.06, heroSpan * 1.25, scrolled)
       stageScroll.value = exit
       stageLines.scrolled = scrolled
-      stageLines.span = heroSpan
+      stageLines.span = beatSpan
+      stageLines.centers = centers
+      stageLines.ready = true
+      stageLines.lastInput = performance.now()
       const copy = copyRef.current
       if (copy) copy.style.setProperty('--stage', String(exit))
 
-      const centers = SERVICE_STAGE.map((_, index) => {
-        const beat = el.querySelector<HTMLElement>(`[data-beat="${SERVICE_STAGE[index].id}"]`)
-        if (!beat) return 0
-        const start = beat.offsetTop - pinH
-        return start + beat.offsetHeight / 2
-      })
-      stageLines.centers = centers as typeof stageLines.centers
-      stageLines.span = el.querySelector<HTMLElement>('[data-beat="mechanical"]')?.offsetHeight ?? heroSpan
-      stageLines.ready = true
-      const systemsOffset =
-        stageLines.span > 1 ? (scrolled - (centers[centers.length - 1] ?? 0)) / stageLines.span : 0
+      const systemsOffset = beatSpan > 1 ? (scrolled - centers[centers.length - 1]) / beatSpan : 0
       const handoff = smoothstep(0.24, 0.52, systemsOffset)
       const copyFade = smoothstep(0.16, 0.32, systemsOffset)
-      const scene = el.querySelector<HTMLElement>('.scene-root')
       if (scene) {
         if (handoff > 0.001) {
-          scene.style.transition = 'none'
           scene.style.opacity = String(1 - handoff)
-        } else {
-          scene.style.transition = ''
+        } else if (scene.style.opacity) {
           scene.style.opacity = ''
         }
       }
@@ -130,14 +142,15 @@ export function HomePage() {
 
       let best = -1
       let bestFade = 0.12
-      const presences = centers.map((center) => linePresence(scrolled, center, stageLines.span))
-      presences.forEach((presence, index) => {
-        if (presence.fade > bestFade) {
-          best = index
-          bestFade = presence.fade
+      const presences = centers.map((center) => linePresence(scrolled, center, beatSpan))
+      for (let i = 0; i < presences.length; i++) {
+        if (presences[i].fade > bestFade) {
+          best = i
+          bestFade = presences[i].fade
         }
-      })
-      el.querySelectorAll<HTMLElement>('.service-stage-copy').forEach((node) => {
+      }
+      for (let i = 0; i < copies.length; i++) {
+        const node = copies[i]
         const index = SERVICE_STAGE.findIndex((line) => line.id === node.dataset.line)
         const on = index === best
         const presence = presences[index]
@@ -145,17 +158,26 @@ export function HomePage() {
         const scale = presence ? 0.86 + presence.fade * 0.14 : 0.86
         node.style.opacity = on ? String(bestFade * (1 - copyFade)) : '0'
         node.style.visibility = on ? 'visible' : 'hidden'
-        node.style.transform = `translateY(${shift}px) scale(${scale})`
+        node.style.transform = `translate3d(0, ${shift}px, 0) scale(${scale})`
         node.setAttribute('aria-hidden', on ? 'false' : 'true')
+      }
+    }
+
+    let frame = 0
+    const onScroll = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        apply()
       })
     }
-    onScroll()
+    apply()
     window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('resize', onScroll)
 
-    // Native trackpad and touch momentum was coasting through every scene.
-    // While the gesture is on the stage, move exactly with the input and stop
-    // when the input stops. No snap and no leftover animation.
+    // Trackpads coast through every scene. On a fine pointer, follow the wheel
+    // exactly. Phones keep the browser's own pan and momentum.
+    const coarse =
+      isHandheld() || window.matchMedia('(pointer: coarse)').matches
     const coversStage = () => {
       const rect = el.getBoundingClientRect()
       return rect.top <= 1 && rect.bottom >= window.innerHeight - 1
@@ -171,29 +193,18 @@ export function HomePage() {
       event.preventDefault()
       window.scrollBy(0, pixelDelta(event))
     }
-    let touchY = 0
-    const onTouchStart = (event: TouchEvent) => {
-      touchY = event.touches[0]?.clientY ?? 0
-    }
-    const onTouchMove = (event: TouchEvent) => {
-      const onStage = event.target instanceof Node && el.contains(event.target)
-      if (!onStage && !coversStage()) return
-      const y = event.touches[0]?.clientY ?? touchY
-      const dy = touchY - y
-      touchY = y
-      event.preventDefault()
-      window.scrollBy(0, dy)
-    }
+    if (!coarse) window.addEventListener('wheel', onWheel, { passive: false })
 
-    window.addEventListener('wheel', onWheel, { passive: false })
-    window.addEventListener('touchstart', onTouchStart, { passive: true })
-    window.addEventListener('touchmove', onTouchMove, { passive: false })
+    const onResize = () => {
+      measure()
+      apply()
+    }
+    window.addEventListener('resize', onResize)
     return () => {
+      cancelAnimationFrame(frame)
       window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('resize', onScroll)
-      window.removeEventListener('wheel', onWheel)
-      window.removeEventListener('touchstart', onTouchStart)
-      window.removeEventListener('touchmove', onTouchMove)
+      window.removeEventListener('resize', onResize)
+      if (!coarse) window.removeEventListener('wheel', onWheel)
       stageScroll.value = 0
       stageLines.ready = false
     }
@@ -279,12 +290,7 @@ export function HomePage() {
 
       <section className="section section--tight">
         <div className="section__inner media-split">
-          <img
-            src="/media/glass/wshero.png"
-            alt="AI glass identification carried into RapidFire"
-            loading="lazy"
-            decoding="async"
-          />
+          <img src="/media/glass/wshero.png" alt="AI glass identification carried into RapidFire" />
           <div>
             <p className="eyebrow">From the glass platform</p>
             <h2>Iris still reads the glass. The rest of the car came with it.</h2>
@@ -312,7 +318,7 @@ export function HomePage() {
         </div>
         <div className="section__inner gallery">
           {GLASS_GALLERY.map((shot) => (
-            <img key={shot.src} src={shot.src} alt={shot.alt} loading="lazy" decoding="async" />
+            <img key={shot.src} src={shot.src} alt={shot.alt} />
           ))}
         </div>
       </section>

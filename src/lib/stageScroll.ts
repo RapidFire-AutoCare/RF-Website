@@ -9,6 +9,8 @@ export const stageLines = {
   /** Scroll positions where each service line is centered. */
   centers: [0, 0, 0, 0] as [number, number, number, number],
   ready: false,
+  /** performance.now() of the last scroll frame. Heavy builds wait until this goes quiet. */
+  lastInput: 0,
 }
 
 export function smoothstep(edge0: number, edge1: number, x: number) {

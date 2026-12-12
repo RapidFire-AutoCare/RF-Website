@@ -391,6 +391,7 @@
   height: auto;
   scroll-snap-type: none;
   overscroll-behavior: none;
+  touch-action: pan-y;
 }
 
 .home-stage--still {

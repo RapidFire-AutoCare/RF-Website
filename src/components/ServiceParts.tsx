@@ -6,6 +6,7 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { SERVICE_STAGE, type StageModel } from '../content/serviceStage'
+import { boot } from '../lib/bootProgress'
 import { GLASS_TRAVEL, glassPass, linePresence, stageLines } from '../lib/stageScroll'
 import { LOGO_HOVER_Y } from './platform'
 
@@ -59,14 +60,8 @@ function glassPaneMaterial() {
   return mat
 }
 
-function yieldFrame() {
-  return new Promise<void>((resolve) => {
-    window.setTimeout(resolve, 0)
-  })
-}
-
 /** The glass mesh is a closed shell. Keeping both sides stacks two panes. */
-async function keepOutwardShell(geometry: THREE.BufferGeometry) {
+function keepOutwardShell(geometry: THREE.BufferGeometry) {
   const src = geometry.index ? geometry.toNonIndexed() : geometry
   const pos = src.getAttribute('position')
   const uv = src.getAttribute('uv')
@@ -80,7 +75,6 @@ async function keepOutwardShell(geometry: THREE.BufferGeometry) {
     const cy = pos.getY(i + 2)
     const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
     if (nz > 0) kept.push(i, i + 1, i + 2)
-    if (i > 0 && i % 12000 === 0) await yieldFrame()
   }
   const count = kept.length
   const positions = new Float32Array(count * 3)
@@ -94,7 +88,6 @@ async function keepOutwardShell(geometry: THREE.BufferGeometry) {
       uvs[n * 2] = uv.getX(i)
       uvs[n * 2 + 1] = uv.getY(i)
     }
-    if (n > 0 && n % 20000 === 0) await yieldFrame()
   }
   const next = new THREE.BufferGeometry()
   next.setAttribute('position', new THREE.BufferAttribute(positions, 3))
@@ -356,10 +349,74 @@ function partWireMaterial() {
   })
 }
 
+function isDense(geometry: THREE.BufferGeometry) {
+  const position = geometry.getAttribute('position')
+  return !!position && position.count > 48000
+}
+
+/** One linear pass. Dense parts stay light enough to build during scroll. */
+function fastWireGeometry(geometry: THREE.BufferGeometry) {
+  const pos = geometry.getAttribute('position')
+  const index = geometry.getIndex()
+  const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3)
+  const step = Math.max(1, Math.ceil(triCount / 7000))
+  const edges: { y: number; a: number; b: number }[] = []
+  for (let tri = 0; tri < triCount; tri += step) {
+    const base = tri * 3
+    const i0 = index ? index.getX(base) : base
+    const i1 = index ? index.getX(base + 1) : base + 1
+    const i2 = index ? index.getX(base + 2) : base + 2
+    const y = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3
+    edges.push({ y, a: i0, b: i1 }, { y, a: i1, b: i2 }, { y, a: i2, b: i0 })
+  }
+  edges.sort((p, q) => p.y - q.y)
+  const positions = new Float32Array(Math.max(edges.length, 1) * 6)
+  const lineDistance = new Float32Array(Math.max(edges.length, 1) * 2)
+  let dist = 0
+  for (let n = 0; n < edges.length; n++) {
+    const edge = edges[n]
+    const o = n * 6
+    const ax = pos.getX(edge.a)
+    const ay = pos.getY(edge.a)
+    const az = pos.getZ(edge.a)
+    const bx = pos.getX(edge.b)
+    const by = pos.getY(edge.b)
+    const bz = pos.getZ(edge.b)
+    positions[o] = ax
+    positions[o + 1] = ay
+    positions[o + 2] = az
+    positions[o + 3] = bx
+    positions[o + 4] = by
+    positions[o + 5] = bz
+    const len = Math.hypot(bx - ax, by - ay, bz - az)
+    lineDistance[n * 2] = dist
+    dist += len
+    lineDistance[n * 2 + 1] = dist
+  }
+  const wire = new THREE.BufferGeometry()
+  wire.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  wire.setAttribute('lineDistance', new THREE.BufferAttribute(lineDistance, 1))
+  wire.userData.total = dist
+  return wire
+}
+
 /** Crease cage so a part can unskin to a logo-style outline, then undraw. */
 function attachPartWire(mesh: THREE.Mesh, created: THREE.BufferGeometry[]) {
   if (!mesh.geometry) return
-  const edges = new THREE.EdgesGeometry(mesh.geometry, 40)
+  const edges = isDense(mesh.geometry) ? fastWireGeometry(mesh.geometry) : new THREE.EdgesGeometry(mesh.geometry, 40)
+  if (isDense(mesh.geometry)) {
+    created.push(edges)
+    const mat = partWireMaterial()
+    mat.uniforms.uTotal.value = Math.max((edges.userData.total as number) || 0, 0.0001)
+    const wire = new THREE.LineSegments(edges, mat)
+    wire.name = 'part-wire'
+    wire.visible = false
+    wire.frustumCulled = false
+    wire.renderOrder = 4
+    wire.raycast = () => {}
+    mesh.add(wire)
+    return
+  }
   const src = edges.getAttribute('position')
   const pairs: { y: number; ax: number; ay: number; az: number; bx: number; by: number; bz: number }[] = []
   for (let i = 0; i + 1 < src.count; i += 2) {
@@ -445,8 +502,6 @@ function setOpacity(object: THREE.Object3D, opacity: number) {
   })
 }
 
-const partCache = new Map<string, Promise<THREE.BufferGeometry | THREE.Object3D>>()
-
 export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolean }) {
   const root = useRef<THREE.Group>(null)
   const groups = useMemo(() => SERVICE_STAGE.map(() => new THREE.Group()), [])
@@ -462,18 +517,7 @@ export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolea
     const gltf = new GLTFLoader()
     const created: THREE.BufferGeometry[] = []
 
-    const load = (file: StageModel) => {
-      const cached = partCache.get(file.url)
-      if (cached) return cached
-      const pending = parsePart(file)
-      partCache.set(file.url, pending)
-      pending.catch(() => {
-        if (partCache.get(file.url) === pending) partCache.delete(file.url)
-      })
-      return pending
-    }
-
-    const parsePart = async (file: StageModel) => {
+    const load = async (file: StageModel) => {
       const response = await fetch(file.url)
       if (!response.ok) throw new Error(`${response.status} ${file.url}`)
       if (file.format === 'obj') {
@@ -492,13 +536,20 @@ export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolea
           for (const mat of mats) mat.dispose()
         })
         if (!geometry) throw new Error(`No mesh in ${file.url}`)
+        created.push(geometry)
         return geometry
       }
       const buffer = await response.arrayBuffer()
       const parsed = stl.parse(buffer)
+      if (isDense(parsed)) {
+        if (!parsed.getAttribute('normal')) parsed.computeVertexNormals()
+        created.push(parsed)
+        return parsed
+      }
       const geometry = mergeVertices(parsed, 1e-4)
       if (geometry !== parsed) parsed.dispose()
       geometry.computeVertexNormals()
+      created.push(geometry)
       return geometry
     }
 
@@ -508,21 +559,11 @@ export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolea
       const around = files.filter((file) => file.anchor !== 'center')
       for (const file of files) jobs.push({ line, file, around })
     }
-    const weight = (job: (typeof jobs)[number]) => {
-      const id = SERVICE_STAGE[job.line].id
-      if (id === 'mechanical') return 0
-      if (id === 'glass') return 1
-      return 2
-    }
-    jobs.sort((a, b) => weight(a) - weight(b))
 
     const attach = async (job: (typeof jobs)[number]) => {
       const { line, file, around } = job
-      const source = await load(file)
+      const loaded = await load(file)
       if (cancelled) return
-      // Clone so a remount can center and color the part without baking that into the cache.
-      const loaded = source instanceof THREE.BufferGeometry ? source.clone() : source.clone(true)
-      if (loaded instanceof THREE.BufferGeometry) created.push(loaded)
       const holder = new THREE.Group()
       const place = file.place
       if (place) {
@@ -557,17 +598,14 @@ export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolea
         releaseWires(holder)
         if (!file.pose) holder.rotation.y = around.indexOf(file) * 0.35
       } else {
-        const meshes: THREE.Mesh[] = []
         loaded.traverse((child) => {
           const mesh = child as THREE.Mesh
-          if (mesh.isMesh && mesh.name !== 'Camera_Bracket') meshes.push(mesh)
-        })
-        for (const mesh of meshes) {
+          if (!mesh.isMesh || mesh.name === 'Camera_Bracket') return
           const name = mesh.name
           const glass = /glass/i.test(name)
           const mount = /asset/i.test(name)
           if (glass && mesh.geometry) {
-            const shell = await keepOutwardShell(mesh.geometry)
+            const shell = keepOutwardShell(mesh.geometry)
             mesh.geometry.dispose()
             created.push(shell)
             mesh.geometry = shell
@@ -586,12 +624,14 @@ export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolea
             camera.receiveShadow = false
             mesh.add(camera)
             attachPartWire(camera, created)
-          } else if (mesh.geometry) {
+          } else if (mesh.geometry && !isDense(mesh.geometry)) {
             const smooth = mergeVertices(mesh.geometry, 1e-3)
             mesh.geometry.dispose()
             smooth.computeVertexNormals()
             created.push(smooth)
             mesh.geometry = smooth
+          } else if (mesh.geometry && !mesh.geometry.getAttribute('normal')) {
+            mesh.geometry.computeVertexNormals()
           }
           if (!(mount && mesh.material)) {
             mesh.material = glass ? glassPaneMaterial() : blackLayerMaterial()
@@ -601,7 +641,7 @@ export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolea
           mesh.castShadow = false
           mesh.receiveShadow = false
           attachPartWire(mesh, created)
-        }
+        })
         loaded.updateMatrixWorld(true)
         const box = new THREE.Box3().setFromObject(loaded)
         const size = box.getSize(new THREE.Vector3())
@@ -621,46 +661,29 @@ export function ServiceParts({ reducedMotion = false }: { reducedMotion?: boolea
     }
 
     let cursor = 0
-    let started = false
-    const beatOnScreen = (id: string) => {
-      if (!stageLines.ready) return false
-      const index = SERVICE_STAGE.findIndex((line) => line.id === id)
-      if (index < 0) return false
-      const span = Math.max(stageLines.span, 1)
-      const center = stageLines.centers[index] ?? 0
-      return Math.abs(stageLines.scrolled - center) < span * 0.62
-    }
+    let active = 0
     const pump = () => {
-      if (cancelled || cursor >= jobs.length) return
-      const job = jobs[cursor]
-      const id = SERVICE_STAGE[job.line].id
-      // Don't start some other scene's mesh while glass or collision is in front.
-      if ((beatOnScreen('glass') || beatOnScreen('collision')) && !beatOnScreen(id)) {
-        window.setTimeout(pump, 280)
+      if (cancelled) return
+      if (cursor >= jobs.length && active === 0) {
+        boot.mark('parts')
         return
       }
-      cursor += 1
-      void attach(job)
-        .catch((err) => console.warn('[parts] failed to load', job.file.url, err))
-        .finally(() => {
-          if (cancelled) return
-          window.setTimeout(pump, 220)
-        })
+      while (active < 2 && cursor < jobs.length) {
+        const job = jobs[cursor]
+        cursor += 1
+        active += 1
+        void attach(job)
+          .catch((err) => console.warn('[parts] failed to load', job.file.url, err))
+          .finally(() => {
+            active -= 1
+            if (!cancelled) window.setTimeout(pump, 16)
+          })
+      }
     }
-    // Nothing heavy runs when the hero settles. Parts start once the viewer scrolls.
-    const start = () => {
-      if (started || cancelled) return
-      started = true
-      window.clearInterval(watch)
-      window.setTimeout(pump, 80)
-    }
-    const watch = window.setInterval(() => {
-      if (stageLines.ready && stageLines.scrolled > 48) start()
-    }, 200)
+    pump()
 
     return () => {
       cancelled = true
-      window.clearInterval(watch)
       for (const geometry of created) geometry.dispose()
       const disposed = new Set<THREE.Material>()
       for (const group of groups) {

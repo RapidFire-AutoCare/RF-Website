@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="is-booting">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="%BASE_URL%brand/logo-dark.png" sizes="32x32" />
@@ -31,26 +31,304 @@
         min-height: 100%;
         background-color: #050507;
       }
+      html.is-booting,
+      html.is-booting body {
+        overflow: hidden;
+        height: 100%;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse 55% 42% at 50% 0%, rgba(255, 69, 0, 0.28), transparent 62%),
+          radial-gradient(ellipse 70% 40% at 50% 100%, rgba(199, 52, 0, 0.22), transparent 58%),
+          #050507;
+        color: #fff;
+        font-family: Orbitron, ui-sans-serif, system-ui, sans-serif;
+      }
+      #boot.is-hidden {
+        display: none;
+      }
+      #boot.is-done {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #boot.is-done .boot__panel {
+        opacity: 0;
+        transform: translateY(-16px) scale(1.035);
+      }
+      .boot__net {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      .boot__link {
+        fill: none;
+        stroke: rgba(255, 69, 0, 0.28);
+        stroke-width: 1;
+      }
+      .boot__signal {
+        fill: none;
+        stroke: #ff6a1a;
+        stroke-width: 1.5;
+        stroke-linecap: round;
+        stroke-dasharray: 16 140;
+        animation: boot-signal 3.2s linear infinite;
+      }
+      .boot__signal--deep {
+        stroke: #ff4500;
+        animation-duration: 4.4s;
+        animation-delay: -1.6s;
+      }
+      .boot__node {
+        fill: #ff4500;
+        animation: boot-node 2.8s ease-in-out infinite;
+      }
+      .boot__node--hot {
+        fill: #ff6a1a;
+      }
+      .boot__panel {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: min(28rem, calc(100vw - 2.5rem));
+        transition:
+          opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #boot.is-done .boot__panel {
+        transition:
+          opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .boot__mark {
+        margin: 0;
+        font-size: clamp(1.15rem, 2.4vw, 1.45rem);
+        font-weight: 800;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+      }
+      .boot__sub {
+        margin: 0.35rem 0 0;
+        font-family: Rajdhani, ui-sans-serif, system-ui, sans-serif;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.42em;
+        text-transform: uppercase;
+        color: #ff6a1a;
+      }
+      .boot__ring {
+        position: relative;
+        width: min(168px, 42vw);
+        margin: 1.75rem 0 0.35rem;
+      }
+      .boot__svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        overflow: visible;
+      }
+      .boot__track,
+      .boot__arc {
+        fill: none;
+        stroke-width: 1.75;
+      }
+      .boot__track {
+        stroke: rgba(255, 69, 0, 0.28);
+      }
+      .boot__arc {
+        stroke: #ff6a1a;
+        stroke-linecap: round;
+        stroke-dasharray: 289.03;
+        stroke-dashoffset: 289.03;
+        filter: drop-shadow(0 0 6px rgba(255, 69, 0, 0.75));
+      }
+      .boot__pct {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        font-size: 1.15rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        font-variant-numeric: tabular-nums;
+      }
+      .boot__status {
+        min-height: 1.2em;
+        margin: 0.85rem 0 0;
+        font-family: Rajdhani, ui-sans-serif, system-ui, sans-serif;
+        font-size: 0.82rem;
+        font-weight: 600;
+        letter-spacing: 0.28em;
+        text-transform: uppercase;
+        color: rgba(255, 106, 26, 0.92);
+      }
+      .boot__stages {
+        display: flex;
+        justify-content: center;
+        gap: 0.85rem;
+        width: 100%;
+        margin-top: 1.05rem;
+      }
+      .boot__stage {
+        position: relative;
+        margin: 0;
+        padding: 0.2rem 0 0.45rem;
+        border: 0;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.34);
+        font-family: Rajdhani, ui-sans-serif, system-ui, sans-serif;
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+      }
+      .boot__stage::after,
+      .boot__stage::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        width: 100%;
+        height: 1px;
+      }
+      .boot__stage::after {
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .boot__stage::before {
+        background: linear-gradient(90deg, #ff4500, #ff6a1a);
+        box-shadow: 0 0 8px rgba(255, 69, 0, 0.8);
+        transform: scaleX(var(--p, 0));
+        transform-origin: left center;
+      }
+      .boot__stage.is-on {
+        color: #ff6a1a;
+      }
+      .boot__stage.is-done {
+        color: #fff;
+      }
+      .boot__line {
+        width: min(220px, 56vw);
+        height: 1px;
+        margin-top: 0.85rem;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+      }
+      .boot__fill {
+        display: block;
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #c73400, #ff4500 45%, #ff6a1a);
+        transform: scaleX(0);
+        transform-origin: left center;
+      }
+      @keyframes boot-signal {
+        to {
+          stroke-dashoffset: -156;
+        }
+      }
+      @keyframes boot-node {
+        0%,
+        100% {
+          opacity: 0.35;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot__signal,
+        .boot__node {
+          animation: none;
+        }
+        .boot__node {
+          opacity: 0.8;
+        }
+        #boot.is-done,
+        #boot.is-done .boot__panel {
+          transition: none;
+        }
+      }
     </style>
-    <link rel="preload" href="%BASE_URL%brand/rf-logo.glb" as="fetch" crossorigin fetchpriority="high" />
+    <link rel="preload" href="%BASE_URL%brand/rf-logo.glb" as="fetch" crossorigin />
     <link rel="preload" href="%BASE_URL%draco/draco_wasm_wrapper.js" as="script" />
     <link rel="preload" href="%BASE_URL%draco/draco_decoder.wasm" as="fetch" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&family=Rajdhani:wght@400;500;600;700&display=swap"
-      media="print"
-      onload="this.media='all'"
+      rel="stylesheet"
     />
-    <noscript>
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&family=Rajdhani:wght@400;500;600;700&display=swap"
-      />
-    </noscript>
   </head>
   <body>
+    <div id="boot" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Loading RapidFire">
+      <svg class="boot__net" viewBox="0 0 1200 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <g class="boot__link">
+          <path d="M120 150 L270 90 M120 150 L270 220 M120 290 L270 220 M120 290 L270 350 M120 430 L270 350 M120 430 L270 480 M120 570 L270 480 M120 570 L270 590" />
+          <path d="M1080 150 L930 90 M1080 150 L930 220 M1080 290 L930 220 M1080 290 L930 350 M1080 430 L930 350 M1080 430 L930 480 M1080 570 L930 480 M1080 570 L930 590" />
+          <path d="M270 90 Q600 20 930 90" />
+          <path d="M270 590 Q600 620 930 590" />
+        </g>
+        <g>
+          <path class="boot__signal" d="M270 90 Q600 20 930 90" />
+          <path class="boot__signal boot__signal--deep" d="M270 590 Q600 620 930 590" />
+          <path class="boot__signal" style="animation-delay: -0.8s" d="M120 290 L270 220" />
+          <path class="boot__signal" style="animation-delay: -1.6s" d="M120 430 L270 350" />
+          <path class="boot__signal boot__signal--deep" style="animation-delay: -2.2s" d="M1080 290 L930 350" />
+          <path class="boot__signal boot__signal--deep" style="animation-delay: -1.1s" d="M1080 430 L930 480" />
+        </g>
+        <g>
+          <circle class="boot__node" cx="120" cy="150" r="3.2" />
+          <circle class="boot__node boot__node--hot" cx="120" cy="290" r="3.6" style="animation-delay: -0.4s" />
+          <circle class="boot__node" cx="120" cy="430" r="3.2" style="animation-delay: -1.1s" />
+          <circle class="boot__node boot__node--hot" cx="120" cy="570" r="3.4" style="animation-delay: -1.8s" />
+          <circle class="boot__node boot__node--hot" cx="270" cy="90" r="4" style="animation-delay: -0.2s" />
+          <circle class="boot__node" cx="270" cy="220" r="3.4" style="animation-delay: -0.9s" />
+          <circle class="boot__node boot__node--hot" cx="270" cy="350" r="4.2" style="animation-delay: -1.5s" />
+          <circle class="boot__node" cx="270" cy="480" r="3.4" style="animation-delay: -2.1s" />
+          <circle class="boot__node boot__node--hot" cx="270" cy="590" r="3.8" style="animation-delay: -0.6s" />
+          <circle class="boot__node boot__node--hot" cx="930" cy="90" r="4" style="animation-delay: -1.3s" />
+          <circle class="boot__node" cx="930" cy="220" r="3.4" style="animation-delay: -0.7s" />
+          <circle class="boot__node boot__node--hot" cx="930" cy="350" r="4.2" style="animation-delay: -1.9s" />
+          <circle class="boot__node" cx="930" cy="480" r="3.4" style="animation-delay: -0.3s" />
+          <circle class="boot__node boot__node--hot" cx="930" cy="590" r="3.8" style="animation-delay: -1.6s" />
+          <circle class="boot__node" cx="1080" cy="150" r="3.2" style="animation-delay: -2.4s" />
+          <circle class="boot__node boot__node--hot" cx="1080" cy="290" r="3.6" style="animation-delay: -0.5s" />
+          <circle class="boot__node" cx="1080" cy="430" r="3.2" style="animation-delay: -1.2s" />
+          <circle class="boot__node boot__node--hot" cx="1080" cy="570" r="3.4" style="animation-delay: -2s" />
+        </g>
+      </svg>
+      <div class="boot__panel">
+        <p class="boot__mark">RapidFire</p>
+        <p class="boot__sub">AutoCare</p>
+        <div class="boot__ring">
+          <svg class="boot__svg" viewBox="0 0 120 120" aria-hidden="true">
+            <g transform="rotate(-90 60 60)">
+              <circle class="boot__track" cx="60" cy="60" r="46" />
+              <circle id="boot-arc" class="boot__arc" cx="60" cy="60" r="46" />
+            </g>
+          </svg>
+          <span id="boot-pct" class="boot__pct">0</span>
+        </div>
+        <p id="boot-status" class="boot__status">Preparing the bay</p>
+        <div class="boot__stages" id="boot-stages">
+          <span class="boot__stage" data-stage="mechanical">Mechanical</span>
+          <span class="boot__stage" data-stage="glass">Glass</span>
+          <span class="boot__stage" data-stage="collision">Collision</span>
+          <span class="boot__stage" data-stage="systems">Systems</span>
+        </div>
+        <div class="boot__line" aria-hidden="true"><span id="boot-fill" class="boot__fill"></span></div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
