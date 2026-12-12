@@ -1,6 +1,6 @@
 import { useGLTF } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { SERVICE_STAGE } from '../content/serviceStage'
 import { SYSTEMS_MODEL_PATH } from '../brand'
@@ -863,7 +863,6 @@ export function SystemsHologram() {
   const { camera } = useThree()
   const holo = useMemo(() => buildDiorama(gltf.scene), [gltf.scene])
   const index = SERVICE_STAGE.findIndex((line) => line.id === 'systems')
-  const warmup = useRef(0)
 
   useEffect(() => {
     boot.mark('systems')
@@ -871,18 +870,6 @@ export function SystemsHologram() {
 
   useFrame(() => {
     const group = holo.root
-    // Upload the car to the GPU while the loader is still up, so the first
-    // scroll into this scene does not stall.
-    if (warmup.current < 2) {
-      warmup.current += 1
-      group.visible = true
-      group.position.set(0, 0, 0)
-      group.scale.setScalar(0.02)
-      group.traverse((obj) => {
-        obj.frustumCulled = false
-      })
-      return
-    }
     if (!stageLines.ready || index < 0) {
       group.visible = false
       return

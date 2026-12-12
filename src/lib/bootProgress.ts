@@ -23,6 +23,7 @@ let labelAt = 0
 let skipAt = 0
 let skipTimer = 0
 let watchdog = 0
+let holdSince = 0
 
 function keyOf(url: string) {
   try {
@@ -128,7 +129,16 @@ function easeOut(t: number) {
 function visualTarget(now: number, ratio: number) {
   if (finished) return 100
   if (mode === 'skip') return easeOut((now - skipAt) / 780) * 96
-  return Math.min(92, ratio * 84 + render * 8)
+  const bytes = Math.min(1, Math.max(0, ratio))
+  if (bytes > 0.98 && render < 1) {
+    if (!holdSince) holdSince = now
+  } else {
+    holdSince = 0
+  }
+  // Bytes top out at 84. Keep creeping while shaders and the car finish
+  // so the ring never looks stuck.
+  const creep = holdSince ? Math.min(12, (now - holdSince) / 600) : 0
+  return Math.min(98, bytes * 84 + render * 8 + creep)
 }
 
 function notify() {
@@ -274,6 +284,7 @@ export const boot = {
   replay() {
     pass += 1
     finished = false
+    holdSince = 0
     labelLock = false
     label = 'Preparing the bay'
     render = 0
